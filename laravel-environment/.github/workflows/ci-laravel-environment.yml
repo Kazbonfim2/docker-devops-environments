@@ -1,0 +1,113 @@
+name: CI - Laravel Environment
+
+on:
+  push:
+    paths:
+      - "laravel-environment/**"
+      - ".github/workflows/ci-laravel-environment.yml"
+  pull_request:
+    paths:
+      - "laravel-environment/**"
+      - ".github/workflows/ci-laravel-environment.yml"
+  workflow_dispatch:
+    inputs:
+      php_version:
+        description: "PHP version"
+        required: false
+        default: "8.2"
+      node_version:
+        description: "Node version"
+        required: false
+        default: "20"
+      run_php_tests:
+        description: "Run Laravel/PHP tests"
+        required: false
+        type: boolean
+        default: true
+      run_frontend_build:
+        description: "Run frontend (Vite) build"
+        required: false
+        type: boolean
+        default: true
+      run_docker_checks:
+        description: "Run docker compose validation and image build"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  laravel-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: laravel-environment/src
+    env:
+      PHP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.php_version || vars.PHP_VERSION || '8.2' }}
+      NODE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.node_version || vars.NODE_VERSION || '20' }}
+      RUN_PHP_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_php_tests || vars.LARAVEL_CI_RUN_PHP_TESTS || 'true' }}
+      RUN_FRONTEND_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frontend_build || vars.LARAVEL_CI_RUN_FRONTEND_BUILD || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Prepare Laravel app
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          touch database/database.sqlite
+
+      - name: Run PHP tests
+        if: ${{ env.RUN_PHP_TESTS == 'true' }}
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: database/database.sqlite
+        run: php artisan test
+
+      - name: Install frontend dependencies
+        if: ${{ env.RUN_FRONTEND_BUILD == 'true' }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build frontend assets
+        if: ${{ env.RUN_FRONTEND_BUILD == 'true' }}
+        run: npm run build
+
+  docker-checks:
+    runs-on: ubuntu-latest
+    env:
+      RUN_DOCKER_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_docker_checks || vars.LARAVEL_CI_RUN_DOCKER_CHECKS || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker compose
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: laravel-environment
+        run: docker compose config
+
+      - name: Build app image
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: laravel-environment
+        run: docker compose build app

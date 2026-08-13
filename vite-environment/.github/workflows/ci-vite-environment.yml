@@ -1,0 +1,113 @@
+name: CI - Vite Environment
+
+on:
+  push:
+    paths:
+      - "vite-environment/**"
+      - ".github/workflows/ci-vite-environment.yml"
+  pull_request:
+    paths:
+      - "vite-environment/**"
+      - ".github/workflows/ci-vite-environment.yml"
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: "Node version"
+        required: false
+        default: "20"
+      run_backend_checks:
+        description: "Run backend npm checks when package.json exists"
+        required: false
+        type: boolean
+        default: true
+      run_frontend_checks:
+        description: "Run frontend npm checks when package.json exists"
+        required: false
+        type: boolean
+        default: true
+      run_docker_checks:
+        description: "Run docker compose validation and image build"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  code-checks:
+    runs-on: ubuntu-latest
+    env:
+      NODE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.node_version || vars.NODE_VERSION || '20' }}
+      RUN_BACKEND_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_backend_checks || vars.VITE_CI_RUN_BACKEND_CHECKS || 'true' }}
+      RUN_FRONTEND_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frontend_checks || vars.VITE_CI_RUN_FRONTEND_CHECKS || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Backend checks
+        if: ${{ env.RUN_BACKEND_CHECKS == 'true' }}
+        working-directory: vite-environment/backend
+        run: |
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+
+            if npm run | grep -q " build"; then
+              npm run build
+            elif npm run | grep -q " test"; then
+              npm test -- --watch=false
+            else
+              echo "No build/test script found in backend package.json."
+            fi
+          else
+            echo "No backend package.json found. Skipping backend npm checks."
+          fi
+
+      - name: Frontend checks
+        if: ${{ env.RUN_FRONTEND_CHECKS == 'true' }}
+        working-directory: vite-environment/frontend
+        run: |
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+
+            if npm run | grep -q " build"; then
+              npm run build
+            elif npm run | grep -q " test"; then
+              npm test -- --watch=false
+            else
+              echo "No build/test script found in frontend package.json."
+            fi
+          else
+            echo "No frontend package.json found. Skipping frontend npm checks."
+          fi
+
+  docker-checks:
+    runs-on: ubuntu-latest
+    env:
+      RUN_DOCKER_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_docker_checks || vars.VITE_CI_RUN_DOCKER_CHECKS || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker compose
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: vite-environment
+        run: docker compose config
+
+      - name: Build docker images
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: vite-environment
+        run: docker compose build frontend backend

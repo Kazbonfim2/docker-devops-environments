@@ -1,0 +1,111 @@
+name: CI - Bun Environment
+
+on:
+  push:
+    paths:
+      - "bun-environment/**"
+      - ".github/workflows/ci-bun-environment.yml"
+  pull_request:
+    paths:
+      - "bun-environment/**"
+      - ".github/workflows/ci-bun-environment.yml"
+  workflow_dispatch:
+    inputs:
+      bun_version:
+        description: "Bun version"
+        required: false
+        default: "1.2.19"
+      node_version:
+        description: "Node version"
+        required: false
+        default: "20"
+      run_backend_checks:
+        description: "Run backend dependency and TypeScript checks"
+        required: false
+        type: boolean
+        default: true
+      run_frontend_checks:
+        description: "Run frontend dependency and build checks"
+        required: false
+        type: boolean
+        default: true
+      run_docker_checks:
+        description: "Run docker compose validation and image build"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  code-checks:
+    runs-on: ubuntu-latest
+    env:
+      BUN_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.bun_version || vars.BUN_VERSION || '1.2.19' }}
+      NODE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.node_version || vars.NODE_VERSION || '20' }}
+      RUN_BACKEND_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_backend_checks || vars.BUN_CI_RUN_BACKEND_CHECKS || 'true' }}
+      RUN_FRONTEND_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frontend_checks || vars.BUN_CI_RUN_FRONTEND_CHECKS || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Backend checks
+        if: ${{ env.RUN_BACKEND_CHECKS == 'true' }}
+        working-directory: bun-environment/backend
+        run: |
+          if [ -f bun.lockb ] || [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
+
+          if [ -f tsconfig.json ]; then
+            bunx tsc --noEmit
+          else
+            echo "No tsconfig.json found in backend. Skipping TypeScript check."
+          fi
+
+      - name: Frontend checks
+        if: ${{ env.RUN_FRONTEND_CHECKS == 'true' }}
+        working-directory: bun-environment/frontend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+          if npm run | grep -q " build"; then
+            npm run build
+          else
+            echo "No build script found in frontend package.json."
+          fi
+
+  docker-checks:
+    runs-on: ubuntu-latest
+    env:
+      RUN_DOCKER_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_docker_checks || vars.BUN_CI_RUN_DOCKER_CHECKS || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker compose
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: bun-environment
+        run: docker compose config
+
+      - name: Build docker images
+        if: ${{ env.RUN_DOCKER_CHECKS == 'true' }}
+        working-directory: bun-environment
+        run: docker compose build backend frontend
